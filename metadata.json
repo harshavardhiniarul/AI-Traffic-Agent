@@ -1,0 +1,6 @@
+{
+  "name": "AI Traffic Guardian",
+  "description": "Intelligent traffic management, accident prevention, and emergency vehicle priority decision-support system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
