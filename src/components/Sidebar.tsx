@@ -1,22 +1,19 @@
 import {
-  Activity,
-  CheckCircle2,
   ClipboardList,
-  Cpu,
   History,
   Layers,
+  LogOut,
   MapPin,
+  ScanEye,
   SlidersHorizontal,
-  Video,
   X,
 } from 'lucide-react';
+import { OfficerUser } from '../types/traffic';
 
 export type NavView =
-  | 'vision'
+  | 'analyzer'
   | 'map'
-  | 'simulation'
   | 'incidents'
-  | 'engine'
   | 'config'
   | 'tests'
   | 'architecture';
@@ -28,28 +25,20 @@ interface SidebarProps {
   onCloseMobile: () => void;
   lastTestSummary: { passed: number; total: number } | null;
   incidentCount: number;
+  user: OfficerUser;
+  onLogout: () => void;
 }
 
-const NAV_ITEMS: Array<{
-  id: NavView;
-  label: string;
-  icon: typeof Cpu;
-}> = [
-  { id: 'vision', label: 'Video & Webcam', icon: Video },
-  { id: 'map', label: 'Command Map', icon: MapPin },
-  { id: 'simulation', label: 'Live Simulation', icon: Activity },
-  { id: 'incidents', label: 'Incident History', icon: History },
-  { id: 'engine', label: 'Decision Engine', icon: Cpu },
-  { id: 'config', label: 'Threshold Config', icon: SlidersHorizontal },
-  { id: 'tests', label: 'Test Suite', icon: ClipboardList },
-  { id: 'architecture', label: 'Architecture', icon: Layers },
+const OPERATIONS_ITEMS: Array<{ id: NavView; label: string; icon: typeof ScanEye }> = [
+  { id: 'analyzer', label: 'Video Analyzer', icon: ScanEye },
+  { id: 'map', label: 'Corridor Map', icon: MapPin },
+  { id: 'incidents', label: 'Incidents', icon: History },
 ];
 
-const ROADMAP = [
-  { step: '01', name: 'Setup & Decision Engine', status: 'Done' },
-  { step: '02', name: 'Simulation & Incident Log', status: 'Done' },
-  { step: '03', name: 'Command Map & Corridor', status: 'Done' },
-  { step: '04', name: 'Webcam & Video Detection', status: 'Active' },
+const SYSTEM_ITEMS: Array<{ id: NavView; label: string; icon: typeof ScanEye }> = [
+  { id: 'config', label: 'Thresholds', icon: SlidersHorizontal },
+  { id: 'tests', label: 'System Tests', icon: ClipboardList },
+  { id: 'architecture', label: 'System Guide', icon: Layers },
 ];
 
 export function Sidebar({
@@ -59,10 +48,50 @@ export function Sidebar({
   onCloseMobile,
   lastTestSummary,
   incidentCount,
+  user,
+  onLogout,
 }: SidebarProps) {
   const handleSelect = (view: NavView) => {
     onSelectView(view);
     onCloseMobile();
+  };
+
+  const renderLink = (item: { id: NavView; label: string; icon: typeof ScanEye }) => {
+    const Icon = item.icon;
+    const active = activeView === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => handleSelect(item.id)}
+        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+          active
+            ? 'bg-slate-900 text-white'
+            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+        }`}
+      >
+        <Icon className="w-4 h-4 shrink-0" />
+        <span className="truncate">{item.label}</span>
+        {item.id === 'incidents' && incidentCount > 0 && (
+          <span
+            className={`ml-auto font-mono text-xs tabular-nums ${
+              active ? 'text-slate-200' : 'text-slate-500'
+            }`}
+          >
+            {incidentCount}
+          </span>
+        )}
+        {item.id === 'tests' && lastTestSummary && (
+          <span
+            className={`ml-auto font-mono text-xs tabular-nums ${
+              active ? 'text-slate-200' : 'text-slate-500'
+            }`}
+          >
+            {lastTestSummary.passed}/{lastTestSummary.total}
+          </span>
+        )}
+      </button>
+    );
   };
 
   const navContent = (
@@ -82,87 +111,38 @@ export function Sidebar({
       </div>
 
       <div className="px-5 pt-5 pb-2">
-        <p className="text-xs font-medium text-slate-500">Workspace</p>
+        <p className="text-xs font-medium text-slate-500">Traffic Operations</p>
       </div>
-
-      <nav className="px-3 space-y-1" aria-label="Workspace navigation">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activeView === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelect(item.id)}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                active
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{item.label}</span>
-              {item.id === 'incidents' && incidentCount > 0 && (
-                <span
-                  className={`ml-auto font-mono text-xs tabular-nums ${
-                    active ? 'text-slate-200' : 'text-slate-500'
-                  }`}
-                >
-                  {incidentCount}
-                </span>
-              )}
-              {item.id === 'tests' && lastTestSummary && (
-                <span
-                  className={`ml-auto font-mono text-xs tabular-nums ${
-                    active ? 'text-slate-200' : 'text-slate-500'
-                  }`}
-                >
-                  {lastTestSummary.passed}/{lastTestSummary.total}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      <nav className="px-3 space-y-1" aria-label="Traffic operations navigation">
+        {OPERATIONS_ITEMS.map(renderLink)}
       </nav>
 
-      <div className="mt-8 px-5 pt-5 border-t border-slate-200">
-        <p className="text-xs font-medium text-slate-500 mb-3">Build Roadmap</p>
-        <ol className="space-y-2.5">
-          {ROADMAP.map((item) => (
-            <li key={item.step} className="flex items-start justify-between gap-2 text-xs">
-              <div className="min-w-0">
-                <span className="font-mono tabular-nums text-slate-400 mr-2">
-                  {item.step}
-                </span>
-                <span
-                  className={
-                    item.status === 'Active' || item.status === 'Done'
-                      ? 'font-medium text-slate-900'
-                      : 'text-slate-600'
-                  }
-                >
-                  {item.name}
-                </span>
-              </div>
-              <span className="shrink-0 text-slate-500">
-                {item.status === 'Done' || item.status === 'Active' ? (
-                  <CheckCircle2
-                    className={`w-3.5 h-3.5 ${
-                      item.status === 'Done' ? 'text-emerald-700' : 'text-slate-900'
-                    }`}
-                    aria-label={item.status}
-                  />
-                ) : (
-                  item.status
-                )}
-              </span>
-            </li>
-          ))}
-        </ol>
+      <div className="px-5 pt-6 pb-2 mt-4 border-t border-slate-200">
+        <p className="text-xs font-medium text-slate-500">Configuration & Safety</p>
       </div>
+      <nav className="px-3 space-y-1" aria-label="Configuration and safety navigation">
+        {SYSTEM_ITEMS.map(renderLink)}
+      </nav>
 
-      <div className="mt-auto px-5 py-4 border-t border-slate-200 text-xs text-slate-500 leading-relaxed">
-        Decision-support only · Final traffic authority remains with authorized police personnel.
+      <div className="mt-auto border-t border-slate-200 p-4 space-y-3">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-slate-900 truncate">{user.name}</p>
+          <p className="text-[11px] text-slate-500 truncate">
+            {user.badgeId ? `${user.badgeId} · ` : ''}
+            {user.station || user.email}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          Sign Out
+        </button>
+        <p className="text-[11px] text-slate-500 leading-relaxed">
+          Decision-support only · Final clearance authority remains with authorized traffic police personnel.
+        </p>
       </div>
     </div>
   );

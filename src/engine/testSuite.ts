@@ -12,10 +12,10 @@ import {
 import {
   evaluateIncidentLog,
   serializeIncidentsToCsv,
-} from '../simulation/incidentLogger';
-import { generateSimulationSnapshot } from '../simulation/trafficSimulation';
+} from '../services/incidentLogger';
 import {
   analyzeTrafficDensity,
+  buildPriorityDecisionPlan,
   countTotalVehicles,
   countVulnerableUsers,
   evaluateTrafficDecision,
@@ -45,8 +45,8 @@ function makeSnapshot(overrides: Partial<TrafficSnapshot> = {}): TrafficSnapshot
   return {
     id: 'test-snap',
     timestamp: '2026-12-18T10:00:00Z',
-    locationName: 'Test Junction',
-    sourceMode: 'SIMULATED',
+    locationName: 'Central Hospital Junction',
+    sourceMode: 'VIDEO',
     roiOccupancyPct: 20,
     queueLength: 1,
     emergencyPathBlocked: false,
@@ -94,10 +94,10 @@ function runCase(
 }
 
 /**
- * Executes real unit tests against the Module 1 decision engine and density analyzer.
- * Reports actual pass/fail outcomes with zero fabricated metrics.
+ * Executes real unit tests against the decision engine, density analyzer,
+ * incident logger, corridor map sync, frame adapter, and priority ranking.
  */
-export function runModuleOneTestSuite(): TestCaseResult[] {
+export function runSystemTestSuite(): TestCaseResult[] {
   const urban = CAMERA_PROFILES.urban_junction;
   const highway = CAMERA_PROFILES.rural_highway;
   const crosswalk = CAMERA_PROFILES.crosswalk_zone;
@@ -183,18 +183,6 @@ export function runModuleOneTestSuite(): TestCaseResult[] {
         actual: `${decision.riskLevel} (${decision.emergencyTypesDetected.join(', ')})`,
       };
     }),
-    runCase('emg-03', 'Emergency Priority', 'Tags SIMULATED emergency decisions explicitly', () => {
-      const snap = makeSnapshot({
-        sourceMode: 'SIMULATED',
-        counts: { car: 4, motorcycle: 0, bus: 0, truck: 0, bicycle: 0, person: 0, ambulance: 1, fire_engine: 0 },
-      });
-      const decision = evaluateTrafficDecision(snap, urban);
-      return {
-        passed: decision.isSimulated && decision.sourceMode === 'SIMULATED',
-        expected: 'isSimulated=true and sourceMode=SIMULATED',
-        actual: `isSimulated=${decision.isSimulated} and sourceMode=${decision.sourceMode}`,
-      };
-    }),
     runCase('rsk-01', 'Risk Classification', 'Raises HIGH/CRITICAL for persisted rural highway overspeed + unsafe spacing', () => {
       const snap = makeSnapshot({
         counts: { car: 6, motorcycle: 1, bus: 0, truck: 1, bicycle: 0, person: 0, ambulance: 0, fire_engine: 0 },
@@ -247,23 +235,6 @@ export function runModuleOneTestSuite(): TestCaseResult[] {
         actual: `disclaimer=${hasDisclaimer}, actions=${decision.recommendedActions.length}`,
       };
     }),
-    runCase('sim-01', 'Simulation Engine', 'Tags every generated simulation snapshot as SIMULATED', () => {
-      const snap = generateSimulationSnapshot('ambulance_corridor', 10);
-      return {
-        passed: snap.sourceMode === 'SIMULATED' && snap.counts.ambulance === 1,
-        expected: 'SIMULATED with ambulance=1 at tick 10',
-        actual: `${snap.sourceMode} with ambulance=${snap.counts.ambulance}`,
-      };
-    }),
-    runCase('sim-02', 'Simulation Engine', 'Ambulance corridor crisis peaks at CRITICAL priority', () => {
-      const snap = generateSimulationSnapshot('ambulance_corridor', 10);
-      const decision = evaluateTrafficDecision(snap, urban);
-      return {
-        passed: decision.isEmergencyPriority && decision.riskLevel === 'CRITICAL',
-        expected: 'Emergency priority CRITICAL',
-        actual: `emergency=${decision.isEmergencyPriority}, level=${decision.riskLevel}`,
-      };
-    }),
     runCase('log-01', 'Incident Logger', 'Applies cooldown to avoid duplicate logs at identical risk level', () => {
       const snap = makeSnapshot({
         movement: { relativeSpeedIndex: 88, persistenceFrames: 4, wrongWayDetected: false, unsafeDistanceDetected: true, suddenStopDetected: false, pedestrianCollisionRisk: false, twoWheelerConflictRisk: false },
@@ -271,7 +242,6 @@ export function runModuleOneTestSuite(): TestCaseResult[] {
       const decision = evaluateTrafficDecision(snap, highway);
       const result = evaluateIncidentLog(decision, {
         locationName: snap.locationName,
-        scenarioName: 'Highway Test',
         lastLoggedAtMs: 10000,
         lastLoggedRisk: decision.riskLevel,
         lastLoggedEmergency: decision.isEmergencyPriority,
@@ -291,7 +261,6 @@ export function runModuleOneTestSuite(): TestCaseResult[] {
       const decision = evaluateTrafficDecision(snap, urban);
       const result = evaluateIncidentLog(decision, {
         locationName: snap.locationName,
-        scenarioName: 'Emergency Test',
         lastLoggedAtMs: 10000,
         lastLoggedRisk: 'HIGH',
         lastLoggedEmergency: false,
@@ -312,7 +281,6 @@ export function runModuleOneTestSuite(): TestCaseResult[] {
       const decision = evaluateTrafficDecision(snap, urban);
       const logged = evaluateIncidentLog(decision, {
         locationName: snap.locationName,
-        scenarioName: 'CSV Test',
         lastLoggedAtMs: null,
         lastLoggedRisk: null,
         lastLoggedEmergency: false,
@@ -325,32 +293,43 @@ export function runModuleOneTestSuite(): TestCaseResult[] {
         actual: csv.includes('"Main St, ""North"" Gate"') ? 'Escaped cleanly' : 'Missing escaping',
       };
     }),
-    runCase('map-01', 'Command Map', 'Syncs active simulation decision onto matching corridor junction', () => {
-      const snap = generateSimulationSnapshot('ambulance_corridor', 10);
-      const decision = evaluateTrafficDecision(snap, urban);
-      const states = buildLiveJunctionStates(snap.locationName, decision, {});
-      const hospital = states.find((s) => s.id === 'central_hospital');
+    runCase('map-01', 'Command Map', 'Keeps unanalyzed junctions empty with null decision', () => {
+      const states = buildLiveJunctionStates({}, {});
+      const allEmpty = states.every((s) => !s.hasAnalysis && s.decision === null);
       return {
-        passed: Boolean(hospital?.isActiveSimulatedNode) && hospital?.decision.riskLevel === 'CRITICAL',
-        expected: 'central_hospital synced as active CRITICAL node',
-        actual: `active=${hospital?.isActiveSimulatedNode}, level=${hospital?.decision.riskLevel}`,
+        passed: allEmpty && states.length === 5,
+        expected: '5 junctions awaiting video (decision=null)',
+        actual: `count=${states.length}, allEmpty=${allEmpty}`,
       };
     }),
-    runCase('map-02', 'Command Map', 'Activates ambulance approach corridor polyline during emergency', () => {
-      const snap = generateSimulationSnapshot('ambulance_corridor', 10);
+    runCase('map-02', 'Command Map', 'Syncs analyzed video decision and activates ambulance corridor', () => {
+      const snap = makeSnapshot({
+        locationName: 'Central Hospital Junction',
+        counts: { car: 12, motorcycle: 4, bus: 1, truck: 1, bicycle: 0, person: 1, ambulance: 1, fire_engine: 0 },
+        roiOccupancyPct: 82,
+        queueLength: 13,
+        emergencyPathBlocked: true,
+      });
       const decision = evaluateTrafficDecision(snap, urban);
-      const states = buildLiveJunctionStates(snap.locationName, decision, {});
+      const states = buildLiveJunctionStates({ [snap.locationName]: decision }, {});
+      const hospital = states.find((s) => s.id === 'central_hospital');
       const corridors = getActiveEmergencyCorridors(states);
       return {
-        passed: corridors.some((c) => c.id === 'ambulance_to_hospital'),
-        expected: 'ambulance_to_hospital active',
-        actual: corridors.map((c) => c.id).join(', ') || 'none',
+        passed:
+          Boolean(hospital?.hasAnalysis) &&
+          hospital?.decision?.riskLevel === 'CRITICAL' &&
+          corridors.some((c) => c.id === 'ambulance_to_hospital'),
+        expected: 'central_hospital CRITICAL + ambulance_to_hospital active',
+        actual: `hasAnalysis=${hospital?.hasAnalysis}, level=${hospital?.decision?.riskLevel}, corridors=${corridors.map((c) => c.id).join(',')}`,
       };
     }),
-    runCase('map-03', 'Command Map', 'Keeps corridor inactive when no emergency vehicle is present', () => {
-      const snap = generateSimulationSnapshot('normal_cycle', 0);
+    runCase('map-03', 'Command Map', 'Keeps emergency corridors inactive when no emergency vehicle is detected', () => {
+      const snap = makeSnapshot({
+        locationName: 'Central Hospital Junction',
+        counts: { car: 4, motorcycle: 2, bus: 0, truck: 0, bicycle: 0, person: 0, ambulance: 0, fire_engine: 0 },
+      });
       const decision = evaluateTrafficDecision(snap, urban);
-      const states = buildLiveJunctionStates(snap.locationName, decision, {});
+      const states = buildLiveJunctionStates({ [snap.locationName]: decision }, {});
       const corridors = getActiveEmergencyCorridors(states);
       return {
         passed: corridors.length === 0,
@@ -393,7 +372,7 @@ export function runModuleOneTestSuite(): TestCaseResult[] {
         actual: `trackId=${second.tracked[0].trackId}, disp=${second.tracked[0].displacementPxNorm}`,
       };
     }),
-    runCase('vis-03', 'Video & Webcam', 'Preserves VIDEO/WEBCAM source tag and never marks camera frames SIMULATED', () => {
+    runCase('vis-03', 'Video & Webcam', 'Preserves WEBCAM source mode through decision evaluation', () => {
       const snap = frameAnalysisToSnapshot(
         {
           objects: [{ label: 'ambulance', confidence: 0.92, box: [300, 200, 600, 500] }],
@@ -418,9 +397,9 @@ export function runModuleOneTestSuite(): TestCaseResult[] {
       );
       const dec = evaluateTrafficDecision(snap, urban);
       return {
-        passed: snap.sourceMode === 'WEBCAM' && !dec.isSimulated && dec.isEmergencyPriority,
-        expected: 'sourceMode=WEBCAM, isSimulated=false, emergency=true',
-        actual: `sourceMode=${snap.sourceMode}, isSimulated=${dec.isSimulated}, emergency=${dec.isEmergencyPriority}`,
+        passed: snap.sourceMode === 'WEBCAM' && dec.sourceMode === 'WEBCAM' && dec.isEmergencyPriority,
+        expected: 'sourceMode=WEBCAM and emergency=true',
+        actual: `sourceMode=${dec.sourceMode}, emergency=${dec.isEmergencyPriority}`,
       };
     }),
     runCase('vis-04', 'Video & Webcam', 'Uses conservative neutral speed index on single uncalibrated frame', () => {
@@ -450,6 +429,72 @@ export function runModuleOneTestSuite(): TestCaseResult[] {
         passed: snap.movement.relativeSpeedIndex === 32,
         expected: 'Neutral baseline index 32 (no fabricated speed)',
         actual: `relativeSpeedIndex=${snap.movement.relativeSpeedIndex}`,
+      };
+    }),
+    runCase('pri-01', 'Priority Ranking', 'Ranks P1 ambulance strictly ahead of P4 passenger cars', () => {
+      const snap = makeSnapshot({
+        counts: { car: 12, motorcycle: 2, bus: 1, truck: 0, bicycle: 0, person: 2, ambulance: 1, fire_engine: 0 },
+        roiOccupancyPct: 80,
+        queueLength: 12,
+        emergencyPathBlocked: true,
+      });
+      const dec = evaluateTrafficDecision(snap, urban);
+      const plan = buildPriorityDecisionPlan(snap, dec);
+      return {
+        passed: plan.leadItem?.objectClass === 'ambulance' && plan.leadItem?.tier === 'P1',
+        expected: 'Lead item ambulance (P1)',
+        actual: `${plan.leadItem?.objectClass} (${plan.leadItem?.tier})`,
+      };
+    }),
+    runCase('pri-02', 'Priority Ranking', 'Boosts blocked fire engine score above unblocked baseline', () => {
+      const clearSnap = makeSnapshot({
+        counts: { car: 2, motorcycle: 0, bus: 0, truck: 0, bicycle: 0, person: 0, ambulance: 0, fire_engine: 1 },
+        roiOccupancyPct: 20,
+        queueLength: 1,
+        emergencyPathBlocked: false,
+      });
+      const blockedSnap = makeSnapshot({
+        counts: { car: 12, motorcycle: 4, bus: 1, truck: 1, bicycle: 0, person: 0, ambulance: 0, fire_engine: 1 },
+        roiOccupancyPct: 84,
+        queueLength: 13,
+        emergencyPathBlocked: true,
+      });
+      const clearScore = buildPriorityDecisionPlan(clearSnap, evaluateTrafficDecision(clearSnap, urban)).leadItem?.priorityScore ?? 0;
+      const blockedScore = buildPriorityDecisionPlan(blockedSnap, evaluateTrafficDecision(blockedSnap, urban)).leadItem?.priorityScore ?? 0;
+      return {
+        passed: blockedScore > clearScore,
+        expected: `blockedScore > clearScore (${clearScore})`,
+        actual: `blockedScore=${blockedScore}, clearScore=${clearScore}`,
+      };
+    }),
+    runCase('pri-03', 'Priority Ranking', 'Prioritizes P2 vulnerable road users over P3/P4 when no emergency vehicle exists', () => {
+      const snap = makeSnapshot({
+        counts: { car: 6, motorcycle: 4, bus: 1, truck: 1, bicycle: 2, person: 5, ambulance: 0, fire_engine: 0 },
+        roiOccupancyPct: 48,
+        queueLength: 4,
+        movement: { relativeSpeedIndex: 42, persistenceFrames: 4, wrongWayDetected: false, unsafeDistanceDetected: false, suddenStopDetected: false, pedestrianCollisionRisk: true, twoWheelerConflictRisk: true },
+      });
+      const plan = buildPriorityDecisionPlan(snap, evaluateTrafficDecision(snap, crosswalk));
+      return {
+        passed: plan.leadItem?.tier === 'P2' && plan.leadItem?.objectClass === 'person',
+        expected: 'Lead item person (P2)',
+        actual: `${plan.leadItem?.objectClass} (${plan.leadItem?.tier})`,
+      };
+    }),
+    runCase('pri-04', 'Priority Ranking', 'Provides non-empty rationale and tradeoff explanation for every queued vehicle group', () => {
+      const snap = makeSnapshot({
+        counts: { car: 4, motorcycle: 2, bus: 1, truck: 1, bicycle: 1, person: 2, ambulance: 1, fire_engine: 0 },
+        roiOccupancyPct: 60,
+        queueLength: 7,
+      });
+      const plan = buildPriorityDecisionPlan(snap, evaluateTrafficDecision(snap, urban));
+      const allExplained = plan.queue.every(
+        (i) => i.whyPrioritized.length > 10 && i.tradeoffExplanation.length > 10 && i.preferredAction.length > 10
+      );
+      return {
+        passed: allExplained && plan.queue.length === 7,
+        expected: 'All 7 groups include action, why, and tradeoff',
+        actual: `groups=${plan.queue.length}, allExplained=${allExplained}`,
       };
     }),
   ];

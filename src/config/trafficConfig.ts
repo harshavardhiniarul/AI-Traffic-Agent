@@ -1,89 +1,72 @@
 import { CameraConfig, CameraProfileId, ObjectClassMeta } from '../types/traffic';
 
-/**
- * Metadata for all 8 target object classes.
- * Honestly documents what pretrained COCO YOLO weights detect out of the box
- * versus what requires custom fine-tuned weights or tagged simulation.
- */
 export const OBJECT_CLASS_CATALOG: ObjectClassMeta[] = [
   {
     key: 'car',
     label: 'Car',
-    cocoSupported: true,
     isEmergency: false,
     isVulnerableRoadUser: false,
     weight: 1.0,
-    note: 'Supported by pretrained COCO YOLO.',
+    note: 'Standard passenger vehicle (P4 priority).',
   },
   {
     key: 'motorcycle',
     label: 'Motorcycle',
-    cocoSupported: true,
     isEmergency: false,
     isVulnerableRoadUser: true,
     weight: 0.6,
-    note: 'Supported by pretrained COCO YOLO; tracked as a vulnerable road user.',
+    note: 'Vulnerable two-wheeler (P2 priority).',
   },
   {
     key: 'bus',
     label: 'Bus',
-    cocoSupported: true,
     isEmergency: false,
     isVulnerableRoadUser: false,
     weight: 2.5,
-    note: 'Supported by pretrained COCO YOLO; high road-occupancy weight.',
+    note: 'High passenger occupancy and road-occupancy weight (P3 priority).',
   },
   {
     key: 'truck',
     label: 'Truck',
-    cocoSupported: true,
     isEmergency: false,
     isVulnerableRoadUser: false,
     weight: 2.5,
-    note: 'Supported by pretrained COCO YOLO; high braking and occupancy weight.',
+    note: 'Heavy vehicle with longer braking distance (P3 priority).',
   },
   {
     key: 'bicycle',
     label: 'Bicycle',
-    cocoSupported: true,
     isEmergency: false,
     isVulnerableRoadUser: true,
     weight: 0.4,
-    note: 'Supported by pretrained COCO YOLO; tracked as a vulnerable road user.',
+    note: 'Vulnerable two-wheeler (P2 priority).',
   },
   {
     key: 'person',
     label: 'Person',
-    cocoSupported: true,
     isEmergency: false,
     isVulnerableRoadUser: true,
     weight: 0,
-    note: 'Supported by pretrained COCO YOLO; excluded from vehicle count, used for collision risk.',
+    note: 'Excluded from vehicle count; prioritized as pedestrian safety (P2).',
   },
   {
     key: 'ambulance',
     label: 'Ambulance',
-    cocoSupported: false,
     isEmergency: true,
     isVulnerableRoadUser: false,
     weight: 1.8,
-    note: 'Not in standard COCO classes. Uses custom fine-tuned weights or tagged simulation in MVP.',
+    note: 'Critical medical emergency vehicle (P1 highest priority).',
   },
   {
     key: 'fire_engine',
     label: 'Fire Engine',
-    cocoSupported: false,
     isEmergency: true,
     isVulnerableRoadUser: false,
     weight: 2.8,
-    note: 'Not in standard COCO classes. Uses custom fine-tuned weights or tagged simulation in MVP.',
+    note: 'Critical fire and rescue emergency vehicle (P1 highest priority).',
   },
 ];
 
-/**
- * Default camera view profiles so traffic density and risk thresholds
- * remain configurable for different CCTV angles and road environments.
- */
 export const CAMERA_PROFILES: Record<CameraProfileId, CameraConfig> = {
   urban_junction: {
     profileId: 'urban_junction',
@@ -156,7 +139,5 @@ export const SYSTEM_DISCLAIMERS = {
   humanAuthority:
     'Decision-support only: AI Traffic Guardian does not autonomously control public traffic signals. Final operational decisions remain with authorized traffic police personnel.',
   uncalibratedCamera:
-    'Single uncalibrated CCTV limitation: Speed and proximity values are relative pixel-plane indicators unless 4-point road homography calibration is configured. Alerts indicate observed risk factors, not guaranteed accidents.',
-  emergencyDetection:
-    'Pretrained YOLO (COCO) does not include ambulance or fire engine classes. In this MVP, emergency detections come from tagged simulation events or an optional custom fine-tuned model.',
+    'Single uncalibrated camera note: Speed and spacing values are relative frame-plane estimates unless road homography calibration is configured. Alerts reflect observed risk indicators, not guaranteed accidents.',
 };

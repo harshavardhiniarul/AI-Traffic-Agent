@@ -1,20 +1,17 @@
-import { CAMERA_PROFILES } from '../config/trafficConfig';
-import { evaluateTrafficDecision } from '../engine';
 import {
   CorridorClearanceStatus,
   DecisionResult,
   EmergencyRouteCorridor,
   JunctionDefinition,
   LiveJunctionState,
-  TrafficSnapshot,
 } from '../types/traffic';
 
 /**
- * Illustrative demo corridor coordinates (OpenStreetMap tiles).
- * Coordinates represent a realistic city-to-highway emergency corridor layout
- * for hackathon demonstration and are explicitly marked SIMULATED.
+ * Monitored corridor junctions.
+ * Junctions display real analysis data strictly after a video/webcam frame
+ * is analyzed for that location — zero fabricated baseline counts.
  */
-export const DEMO_JUNCTIONS: JunctionDefinition[] = [
+export const CORRIDOR_JUNCTIONS: JunctionDefinition[] = [
   {
     id: 'central_hospital',
     name: 'Central Hospital Junction',
@@ -32,7 +29,7 @@ export const DEMO_JUNCTIONS: JunctionDefinition[] = [
     lat: 13.0732,
     lng: 80.2584,
     profileId: 'urban_junction',
-    role: 'High-volume commercial approach junction',
+    role: 'Commercial approach junction',
   },
   {
     id: 'bus_stand_crosswalk',
@@ -41,7 +38,7 @@ export const DEMO_JUNCTIONS: JunctionDefinition[] = [
     lat: 13.0668,
     lng: 80.2371,
     profileId: 'crosswalk_zone',
-    role: 'Dense pedestrian and two-wheeler zone',
+    role: 'Pedestrian and two-wheeler zone',
   },
   {
     id: 'civic_ave_east',
@@ -59,7 +56,7 @@ export const DEMO_JUNCTIONS: JunctionDefinition[] = [
     lat: 13.0815,
     lng: 80.2248,
     profileId: 'rural_highway',
-    role: 'High-speed highway feeder approaching city',
+    role: 'Highway feeder approaching city',
   },
 ];
 
@@ -88,93 +85,33 @@ export const EMERGENCY_CORRIDORS: EmergencyRouteCorridor[] = [
   },
 ];
 
-function buildBaselineSnapshot(junction: JunctionDefinition): TrafficSnapshot {
-  const base =
-    junction.id === 'bus_stand_crosswalk'
-      ? { car: 5, motorcycle: 4, bus: 1, truck: 0, bicycle: 2, person: 5, roi: 42, queue: 4, speed: 34 }
-      : junction.id === 'nh44_rural'
-      ? { car: 5, motorcycle: 2, bus: 0, truck: 2, bicycle: 0, person: 0, roi: 24, queue: 1, speed: 62 }
-      : junction.id === 'market_north'
-      ? { car: 8, motorcycle: 4, bus: 1, truck: 0, bicycle: 1, person: 3, roi: 46, queue: 5, speed: 32 }
-      : { car: 5, motorcycle: 2, bus: 0, truck: 0, bicycle: 1, person: 1, roi: 22, queue: 2, speed: 44 };
-
-  return {
-    id: `map-base-${junction.id}`,
-    timestamp: new Date().toISOString(),
-    locationName: junction.name,
-    sourceMode: 'SIMULATED',
-    counts: {
-      car: base.car,
-      motorcycle: base.motorcycle,
-      bus: base.bus,
-      truck: base.truck,
-      bicycle: base.bicycle,
-      person: base.person,
-      ambulance: 0,
-      fire_engine: 0,
-    },
-    roiOccupancyPct: base.roi,
-    queueLength: base.queue,
-    emergencyPathBlocked: false,
-    movement: {
-      relativeSpeedIndex: base.speed,
-      persistenceFrames: 2,
-      wrongWayDetected: false,
-      unsafeDistanceDetected: false,
-      suddenStopDetected: false,
-      pedestrianCollisionRisk: false,
-      twoWheelerConflictRisk: false,
-    },
-  };
-}
-
-/**
- * Merges the live active simulation decision into its matching map junction and
- * evaluates baseline conditions for neighboring junctions via the Module 1 engine.
- */
 export function buildLiveJunctionStates(
-  activeLocationName: string,
-  activeDecision: DecisionResult,
+  analyzedByLocation: Record<string, DecisionResult>,
   clearanceMap: Record<string, CorridorClearanceStatus>
 ): LiveJunctionState[] {
-  return DEMO_JUNCTIONS.map((junction) => {
-    const isMatch =
-      junction.name.toLowerCase() === activeLocationName.toLowerCase();
-    const decision = isMatch
-      ? activeDecision
-      : evaluateTrafficDecision(
-          buildBaselineSnapshot(junction),
-          CAMERA_PROFILES[junction.profileId]
-        );
-
+  return CORRIDOR_JUNCTIONS.map((junction) => {
+    const decision = analyzedByLocation[junction.name] ?? null;
     return {
       ...junction,
-      isActiveSimulatedNode: isMatch,
+      hasAnalysis: decision !== null,
       decision,
       clearanceStatus: clearanceMap[junction.id] ?? 'Monitoring',
     };
   });
 }
 
-/**
- * Determines which emergency approach corridor polyline should highlight on the map.
- */
 export function getActiveEmergencyCorridors(
   junctionStates: LiveJunctionState[]
 ): EmergencyRouteCorridor[] {
   const active: EmergencyRouteCorridor[] = [];
   const hasAmbulance = junctionStates.some((j) =>
-    j.decision.emergencyTypesDetected.includes('ambulance')
+    j.decision?.emergencyTypesDetected.includes('ambulance')
   );
   const hasFire = junctionStates.some((j) =>
-    j.decision.emergencyTypesDetected.includes('fire_engine')
+    j.decision?.emergencyTypesDetected.includes('fire_engine')
   );
 
-  if (hasAmbulance) {
-    active.push(EMERGENCY_CORRIDORS[0]);
-  }
-  if (hasFire) {
-    active.push(EMERGENCY_CORRIDORS[1]);
-  }
+  if (hasAmbulance) active.push(EMERGENCY_CORRIDORS[0]);
+  if (hasFire) active.push(EMERGENCY_CORRIDORS[1]);
   return active;
 }

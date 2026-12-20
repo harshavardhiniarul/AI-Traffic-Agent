@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
-  Activity,
   CheckCircle2,
   Maximize2,
+  ScanEye,
   ShieldAlert,
   Siren,
 } from 'lucide-react';
 import {
-  DEMO_JUNCTIONS,
+  CORRIDOR_JUNCTIONS,
   EMERGENCY_CORRIDORS,
   getActiveEmergencyCorridors,
 } from '../map/corridorNetwork';
@@ -22,7 +22,7 @@ import {
 interface CommandMapPanelProps {
   junctionStates: LiveJunctionState[];
   onUpdateClearance: (junctionId: string, status: CorridorClearanceStatus) => void;
-  onJumpToSimulation: () => void;
+  onOpenAnalyzer: () => void;
   onOpenIncidents: () => void;
 }
 
@@ -34,6 +34,8 @@ const RISK_HEX: Record<RiskLevel, string> = {
   HIGH: '#ea580c',
   CRITICAL: '#dc2626',
 };
+
+const UNANALYZED_HEX = '#64748b';
 
 const RISK_TEXT: Record<RiskLevel, string> = {
   LOW: 'text-emerald-800',
@@ -49,15 +51,17 @@ const CLEARANCE_TEXT: Record<CorridorClearanceStatus, string> = {
 };
 
 function createJunctionIcon(state: LiveJunctionState, isSelected: boolean): L.DivIcon {
-  const color = RISK_HEX[state.decision.riskLevel];
+  const decision = state.decision;
+  const color = decision ? RISK_HEX[decision.riskLevel] : UNANALYZED_HEX;
   const ring = isSelected ? '0 0 0 3px #0f172a' : '0 1px 4px rgba(15,23,42,0.28)';
-  const emgTag = state.decision.isEmergencyPriority ? ' · EMG' : '';
-  const safeLabel = `${state.shortLabel} (${state.decision.riskLevel}${emgTag})`;
+  const emgTag = decision?.isEmergencyPriority ? ' · EMG' : '';
+  const statusText = decision ? `${decision.riskLevel}${emgTag}` : 'No Video';
+  const safeLabel = `${state.shortLabel} (${statusText})`;
 
   return L.divIcon({
     className: 'atg-leaflet-marker',
-    iconSize: [148, 34],
-    iconAnchor: [74, 17],
+    iconSize: [164, 34],
+    iconAnchor: [82, 17],
     html: `<div style="
       display:inline-flex;
       align-items:center;
@@ -80,7 +84,7 @@ function createJunctionIcon(state: LiveJunctionState, isSelected: boolean): L.Di
 export function CommandMapPanel({
   junctionStates,
   onUpdateClearance,
-  onJumpToSimulation,
+  onOpenAnalyzer,
   onOpenIncidents,
 }: CommandMapPanelProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -90,7 +94,7 @@ export function CommandMapPanel({
 
   const [filter, setFilter] = useState<MapFilter>('ALL');
   const defaultSelectedId =
-    junctionStates.find((j) => j.isActiveSimulatedNode)?.id ?? DEMO_JUNCTIONS[0].id;
+    junctionStates.find((j) => j.hasAnalysis)?.id ?? CORRIDOR_JUNCTIONS[0].id;
   const [selectedId, setSelectedId] = useState<string>(defaultSelectedId);
 
   const activeCorridors = useMemo(
@@ -102,9 +106,10 @@ export function CommandMapPanel({
     if (filter === 'HIGH_PLUS') {
       return junctionStates.filter(
         (j) =>
-          j.decision.riskLevel === 'HIGH' ||
-          j.decision.riskLevel === 'CRITICAL' ||
-          j.decision.isEmergencyPriority
+          j.decision !== null &&
+          (j.decision.riskLevel === 'HIGH' ||
+            j.decision.riskLevel === 'CRITICAL' ||
+            j.decision.isEmergencyPriority)
       );
     }
     if (filter === 'CORRIDOR') {
@@ -121,7 +126,6 @@ export function CommandMapPanel({
   const selectedJunction =
     junctionStates.find((j) => j.id === selectedId) ?? junctionStates[0];
 
-  // Initialize Leaflet map once
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
@@ -140,7 +144,7 @@ export function CommandMapPanel({
     markersLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
-    const bounds = L.latLngBounds(DEMO_JUNCTIONS.map((j) => [j.lat, j.lng]));
+    const bounds = L.latLngBounds(CORRIDOR_JUNCTIONS.map((j) => [j.lat, j.lng]));
     map.fitBounds(bounds, { padding: [48, 48] });
 
     return () => {
@@ -151,7 +155,6 @@ export function CommandMapPanel({
     };
   }, []);
 
-  // Update markers & emergency corridor routes whenever state changes
   useEffect(() => {
     const markersLayer = markersLayerRef.current;
     const routesLayer = routesLayerRef.current;
@@ -160,7 +163,6 @@ export function CommandMapPanel({
     markersLayer.clearLayers();
     routesLayer.clearLayers();
 
-    // Base faint network lines showing road corridor topology
     for (const corridor of EMERGENCY_CORRIDORS) {
       L.polyline(corridor.points, {
         color: '#94a3b8',
@@ -170,7 +172,6 @@ export function CommandMapPanel({
       }).addTo(routesLayer);
     }
 
-    // Highlight active emergency corridors dynamically
     for (const corridor of activeCorridors) {
       const allCleared = corridor.junctionIds.every((jId) => {
         const node = junctionStates.find((s) => s.id === jId);
@@ -195,10 +196,12 @@ export function CommandMapPanel({
     for (const state of visibleJunctions) {
       const marker = L.marker([state.lat, state.lng], {
         icon: createJunctionIcon(state, state.id === selectedId),
-        zIndexOffset: state.decision.isEmergencyPriority
+        zIndexOffset: state.decision?.isEmergencyPriority
           ? 1000
           : state.id === selectedId
           ? 600
+          : state.hasAnalysis
+          ? 300
           : 100,
       });
 
@@ -212,7 +215,7 @@ export function CommandMapPanel({
 
   const handleFitBounds = () => {
     if (!mapRef.current) return;
-    const bounds = L.latLngBounds(DEMO_JUNCTIONS.map((j) => [j.lat, j.lng]));
+    const bounds = L.latLngBounds(CORRIDOR_JUNCTIONS.map((j) => [j.lat, j.lng]));
     mapRef.current.fitBounds(bounds, { padding: [48, 48] });
   };
 
@@ -223,8 +226,9 @@ export function CommandMapPanel({
     }
   };
 
+  const analyzedCount = junctionStates.filter((j) => j.hasAnalysis).length;
   const emergencyCount = junctionStates.filter(
-    (j) => j.decision.isEmergencyPriority
+    (j) => j.decision?.isEmergencyPriority
   ).length;
   const clearanceRequestedCount = junctionStates.filter(
     (j) => j.clearanceStatus === 'Clearance Requested'
@@ -235,15 +239,14 @@ export function CommandMapPanel({
 
   return (
     <div className="space-y-6">
-      {/* Header & Filters */}
       <section className="bg-white border border-slate-200 rounded-xl p-5">
         <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
           <div className="min-w-0">
             <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              Interactive Corridor Command Map
+              Corridor Command Map
             </h1>
             <p className="mt-1 text-sm text-slate-600 max-w-2xl">
-              OpenStreetMap view synced with the active simulation and decision engine. Locations and routes are illustrative <span className="font-mono font-medium text-slate-900">SIMULATED</span> coordinates for manual police corridor coordination.
+              Junction markers update strictly from analyzed video, photo, or webcam frames assigned to each location. Unanalyzed junctions display as awaiting video.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -257,11 +260,11 @@ export function CommandMapPanel({
             </button>
             <button
               type="button"
-              onClick={onJumpToSimulation}
+              onClick={onOpenAnalyzer}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
-              <Activity className="w-3.5 h-3.5" />
-              Live Simulation
+              <ScanEye className="w-3.5 h-3.5" />
+              Open Video Analyzer
             </button>
           </div>
         </div>
@@ -289,14 +292,14 @@ export function CommandMapPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-slate-600">
+            <span>Analyzed: {analyzedCount}/{junctionStates.length}</span>
             <span>Emergency Active: {emergencyCount}</span>
             <span>Clearance Requested: {clearanceRequestedCount}</span>
-            <span>Cleared by Police: {clearedCount}</span>
+            <span>Cleared: {clearedCount}</span>
           </div>
         </div>
       </section>
 
-      {/* Active Emergency Corridor Notice */}
       {activeCorridors.length > 0 && (
         <div
           role="alert"
@@ -309,7 +312,7 @@ export function CommandMapPanel({
                 Active Priority Route: {activeCorridors.map((c) => c.name).join(' · ')}
               </p>
               <p className="mt-0.5 text-xs text-red-800">
-                Dashed red line indicates priority route needing manual police clearance. Route turns green once every junction along it is marked Cleared by Police.
+                Dashed red line marks a priority corridor requiring manual police clearance. The route turns green once every junction on it is marked Cleared by Police.
               </p>
             </div>
           </div>
@@ -323,7 +326,6 @@ export function CommandMapPanel({
         </div>
       )}
 
-      {/* Map + Selected Junction Inspector */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
         <section className="xl:col-span-8 bg-white border border-slate-200 rounded-xl p-4 flex flex-col">
           <div
@@ -333,10 +335,10 @@ export function CommandMapPanel({
           />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span>
-              Colors paired with text labels: LOW · MEDIUM · HIGH · CRITICAL
+              Labels: No Video · LOW · MEDIUM · HIGH · CRITICAL
             </span>
             <span className="font-mono">
-              OpenStreetMap · Illustrative SIMULATED coordinates
+              OpenStreetMap · Corridor Junctions
             </span>
           </div>
         </section>
@@ -345,7 +347,9 @@ export function CommandMapPanel({
           <div className="pb-3 border-b border-slate-200">
             <p className="text-xs font-mono text-slate-500">
               {selectedJunction.shortLabel} ·{' '}
-              {selectedJunction.isActiveSimulatedNode ? 'Active Sim Node' : 'Baseline Node'}
+              {selectedJunction.decision
+                ? `${selectedJunction.decision.sourceMode} Analysis`
+                : 'Awaiting Video'}
             </p>
             <h2 className="mt-1 font-display text-base font-semibold text-slate-900">
               {selectedJunction.name}
@@ -353,50 +357,71 @@ export function CommandMapPanel({
             <p className="mt-0.5 text-xs text-slate-600">{selectedJunction.role}</p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 py-4 border-b border-slate-200 text-xs">
-            <div>
-              <span className="text-slate-500 block">Risk Level</span>
-              <span
-                className={`font-mono font-semibold ${RISK_TEXT[selectedJunction.decision.riskLevel]}`}
-              >
-                {selectedJunction.decision.riskLevel} ({selectedJunction.decision.riskScore})
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-500 block">Density</span>
-              <span className="font-mono font-semibold text-slate-900">
-                {selectedJunction.decision.density.level} (
-                {selectedJunction.decision.density.compositeScore})
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-500 block">Vehicles</span>
-              <span className="font-mono tabular-nums text-slate-900">
-                {selectedJunction.decision.density.totalVehicles}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-500 block">Corridor Status</span>
-              <span
-                className={`font-semibold ${CLEARANCE_TEXT[selectedJunction.clearanceStatus]}`}
-              >
-                {selectedJunction.clearanceStatus}
-              </span>
-            </div>
-          </div>
+          {selectedJunction.decision ? (
+            <>
+              <div className="grid grid-cols-2 gap-3 py-4 border-b border-slate-200 text-xs">
+                <div>
+                  <span className="text-slate-500 block">Risk Level</span>
+                  <span
+                    className={`font-mono font-semibold ${RISK_TEXT[selectedJunction.decision.riskLevel]}`}
+                  >
+                    {selectedJunction.decision.riskLevel} ({selectedJunction.decision.riskScore})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Density</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {selectedJunction.decision.density.level} (
+                    {selectedJunction.decision.density.compositeScore})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Vehicles</span>
+                  <span className="font-mono tabular-nums text-slate-900">
+                    {selectedJunction.decision.density.totalVehicles}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Corridor Status</span>
+                  <span
+                    className={`font-semibold ${CLEARANCE_TEXT[selectedJunction.clearanceStatus]}`}
+                  >
+                    {selectedJunction.clearanceStatus}
+                  </span>
+                </div>
+              </div>
 
-          <div className="py-4 border-b border-slate-200 space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-              <ShieldAlert className="w-3.5 h-3.5 text-slate-700" />
-              <span>Decision & Recommended Action</span>
+              <div className="py-4 border-b border-slate-200 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                  <ShieldAlert className="w-3.5 h-3.5 text-slate-700" />
+                  <span>Decision & Recommended Action</span>
+                </div>
+                <p className="text-xs text-slate-800 leading-relaxed">
+                  {selectedJunction.decision.alertMessage}
+                </p>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {selectedJunction.decision.recommendedActions[0]}
+                </p>
+              </div>
+            </>
+          ) : (
+            <div className="py-6 border-b border-slate-200 space-y-3">
+              <p className="text-sm font-medium text-slate-900">
+                Awaiting video analysis
+              </p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                No traffic video, road photo, or webcam frame has been analyzed for this junction yet. Upload footage in the Video Analyzer and select <strong>{selectedJunction.name}</strong> to populate live metrics.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenAnalyzer}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+              >
+                <ScanEye className="w-3.5 h-3.5" />
+                Analyze Video for Junction
+              </button>
             </div>
-            <p className="text-xs text-slate-800 leading-relaxed">
-              {selectedJunction.decision.alertMessage}
-            </p>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              {selectedJunction.decision.recommendedActions[0]}
-            </p>
-          </div>
+          )}
 
           <div className="pt-4 mt-auto space-y-2.5">
             <p className="text-xs font-semibold text-slate-900">
@@ -445,7 +470,6 @@ export function CommandMapPanel({
         </section>
       </div>
 
-      {/* Accessible Junction Table */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-baseline justify-between gap-2">
           <h2 className="font-display text-sm font-semibold text-slate-900">
@@ -455,58 +479,70 @@ export function CommandMapPanel({
             {visibleJunctions.length} of {junctionStates.length} shown
           </span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
-                <th className="py-2.5 px-5">Junction</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Source</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Risk Level</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Density</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Vehicles</th>
-                <th className="py-2.5 px-5 whitespace-nowrap">Clearance Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 text-xs">
-              {visibleJunctions.map((j) => (
-                <tr
-                  key={j.id}
-                  onClick={() => handleFocusJunction(j)}
-                  className={`cursor-pointer transition-colors ${
-                    selectedJunction.id === j.id ? 'bg-slate-100/90' : 'hover:bg-slate-50'
-                  }`}
-                >
-                  <td className="py-3 px-5 font-medium text-slate-900">
-                    {j.name}
-                    {j.isHospitalHub && (
-                      <span className="ml-2 text-[11px] font-normal text-slate-500">
-                        (Hospital Hub)
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3 px-4 font-mono text-slate-600 whitespace-nowrap">
-                    {j.isActiveSimulatedNode ? 'Active Sim' : 'Baseline'}
-                  </td>
-                  <td className="py-3 px-4 font-mono font-semibold whitespace-nowrap">
-                    <span className={RISK_TEXT[j.decision.riskLevel]}>
-                      {j.decision.riskLevel}
-                      {j.decision.isEmergencyPriority ? ' · EMG' : ''}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                    {j.decision.density.level} ({j.decision.density.compositeScore})
-                  </td>
-                  <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                    {j.decision.density.totalVehicles}
-                  </td>
-                  <td className={`py-3 px-5 font-medium whitespace-nowrap ${CLEARANCE_TEXT[j.clearanceStatus]}`}>
-                    {j.clearanceStatus}
-                  </td>
+        {visibleJunctions.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">
+            No junctions match this filter yet. Analyze a video frame to populate junction risk levels.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
+                  <th className="py-2.5 px-5">Junction</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Source</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Risk Level</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Density</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Vehicles</th>
+                  <th className="py-2.5 px-5 whitespace-nowrap">Clearance Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-slate-200 text-xs">
+                {visibleJunctions.map((j) => (
+                  <tr
+                    key={j.id}
+                    onClick={() => handleFocusJunction(j)}
+                    className={`cursor-pointer transition-colors ${
+                      selectedJunction.id === j.id ? 'bg-slate-100/90' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <td className="py-3 px-5 font-medium text-slate-900">
+                      {j.name}
+                      {j.isHospitalHub && (
+                        <span className="ml-2 text-[11px] font-normal text-slate-500">
+                          (Hospital Hub)
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-slate-600 whitespace-nowrap">
+                      {j.decision ? j.decision.sourceMode : 'No Video'}
+                    </td>
+                    <td className="py-3 px-4 font-mono font-semibold whitespace-nowrap">
+                      {j.decision ? (
+                        <span className={RISK_TEXT[j.decision.riskLevel]}>
+                          {j.decision.riskLevel}
+                          {j.decision.isEmergencyPriority ? ' · EMG' : ''}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {j.decision
+                        ? `${j.decision.density.level} (${j.decision.density.compositeScore})`
+                        : '—'}
+                    </td>
+                    <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                      {j.decision ? j.decision.density.totalVehicles : '—'}
+                    </td>
+                    <td className={`py-3 px-5 font-medium whitespace-nowrap ${CLEARANCE_TEXT[j.clearanceStatus]}`}>
+                      {j.clearanceStatus}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

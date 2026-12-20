@@ -64,10 +64,7 @@ export const ruleBasedRiskEvaluator: RiskEvaluator = {
         .join(' and ');
       const congested = density.level === 'Heavy' || density.level === 'Severe';
       const blocked = snapshot.emergencyPathBlocked || congested;
-      const sourceNote =
-        snapshot.sourceMode === 'SIMULATED'
-          ? 'Source is tagged as SIMULATED emergency input.'
-          : 'Detected from configured emergency-vehicle pipeline.';
+      const sourceNote = `Source: ${snapshot.sourceMode} analysis.`;
 
       factors.push({
         id: 'emergency_presence',

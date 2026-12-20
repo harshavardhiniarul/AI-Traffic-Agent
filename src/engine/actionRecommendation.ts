@@ -122,7 +122,6 @@ export function evaluateTrafficDecision(
     snapshotId: snapshot.id,
     timestamp: snapshot.timestamp,
     sourceMode: snapshot.sourceMode,
-    isSimulated: snapshot.sourceMode === 'SIMULATED',
     density,
     riskLevel: assessment.riskLevel,
     riskScore: assessment.riskScore,
@@ -132,9 +131,7 @@ export function evaluateTrafficDecision(
     explanationSummary,
     factors: assessment.factors,
     recommendedActions,
-    limitationsNote: assessment.isEmergencyPriority
-      ? `${SYSTEM_DISCLAIMERS.emergencyDetection} ${SYSTEM_DISCLAIMERS.uncalibratedCamera}`
-      : SYSTEM_DISCLAIMERS.uncalibratedCamera,
+    limitationsNote: SYSTEM_DISCLAIMERS.uncalibratedCamera,
     humanAuthorityNote: SYSTEM_DISCLAIMERS.humanAuthority,
   };
 }

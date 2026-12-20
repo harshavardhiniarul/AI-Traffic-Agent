@@ -1,6 +1,6 @@
 import { DecisionResult, IncidentRecord, RiskLevel } from '../types/traffic';
 
-export const INCIDENT_STORAGE_KEY = 'ai_traffic_guardian_incidents_v1';
+export const INCIDENT_STORAGE_KEY = 'ai_traffic_guardian_incidents_v2';
 
 const MAX_STORED_INCIDENTS = 150;
 
@@ -17,16 +17,10 @@ export interface IncidentLogDecision {
   record?: IncidentRecord;
 }
 
-/**
- * Evaluates whether a DecisionResult should create a new incident record.
- * Uses cooldown debouncing to prevent flooding history every simulation tick,
- * while immediately recording escalations or newly appearing emergency vehicles.
- */
 export function evaluateIncidentLog(
   decision: DecisionResult,
   meta: {
     locationName: string;
-    scenarioName: string;
     lastLoggedAtMs: number | null;
     lastLoggedRisk: RiskLevel | null;
     lastLoggedEmergency: boolean;
@@ -34,7 +28,7 @@ export function evaluateIncidentLog(
     nowMs?: number;
   }
 ): IncidentLogDecision {
-  const cooldownMs = meta.cooldownMs ?? 8000;
+  const cooldownMs = meta.cooldownMs ?? 3000;
   const nowMs = meta.nowMs ?? Date.now();
 
   if (decision.riskLevel === 'LOW' && !decision.isEmergencyPriority) {
@@ -65,8 +59,6 @@ export function evaluateIncidentLog(
     timeLabel,
     locationName: meta.locationName,
     sourceMode: decision.sourceMode,
-    isSimulated: decision.isSimulated,
-    scenarioName: meta.scenarioName,
     riskLevel: decision.riskLevel,
     riskScore: decision.riskScore,
     densityLevel: decision.density.level,
@@ -111,7 +103,7 @@ export function saveStoredIncidents(records: IncidentRecord[]): void {
       JSON.stringify(records.slice(0, MAX_STORED_INCIDENTS))
     );
   } catch {
-    // Ignore storage quota errors gracefully in private browsing contexts.
+    // Ignore storage quota errors gracefully.
   }
 }
 
@@ -128,9 +120,7 @@ export function serializeIncidentsToCsv(records: IncidentRecord[]): string {
     'ID',
     'Timestamp',
     'Location',
-    'Source Mode',
-    'Simulated',
-    'Scenario',
+    'Source',
     'Risk Level',
     'Risk Score',
     'Density Level',
@@ -150,8 +140,6 @@ export function serializeIncidentsToCsv(records: IncidentRecord[]): string {
     r.isoTimestamp,
     r.locationName,
     r.sourceMode,
-    r.isSimulated,
-    r.scenarioName,
     r.riskLevel,
     r.riskScore,
     r.densityLevel,

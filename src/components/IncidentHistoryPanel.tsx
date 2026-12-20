@@ -9,14 +9,14 @@ import {
 import {
   serializeIncidentsToCsv,
   triggerFileDownload,
-} from '../simulation/incidentLogger';
+} from '../services/incidentLogger';
 import { IncidentRecord, IncidentStatus, RiskLevel } from '../types/traffic';
 
 interface IncidentHistoryPanelProps {
   incidents: IncidentRecord[];
   onUpdateStatus: (id: string, status: IncidentStatus) => void;
   onClearAll: () => void;
-  onJumpToSimulation: () => void;
+  onOpenAnalyzer: () => void;
 }
 
 type RiskFilter = 'ALL' | 'EMERGENCY' | RiskLevel;
@@ -33,7 +33,7 @@ export function IncidentHistoryPanel({
   incidents,
   onUpdateStatus,
   onClearAll,
-  onJumpToSimulation,
+  onOpenAnalyzer,
 }: IncidentHistoryPanelProps) {
   const [search, setSearch] = useState('');
   const [riskFilter, setRiskFilter] = useState<RiskFilter>('ALL');
@@ -57,7 +57,7 @@ export function IncidentHistoryPanel({
     if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
-      const haystack = `${item.locationName} ${item.scenarioName} ${item.alertMessage} ${item.explanationSummary}`.toLowerCase();
+      const haystack = `${item.locationName} ${item.sourceMode} ${item.alertMessage} ${item.explanationSummary}`.toLowerCase();
       if (!haystack.includes(q)) return false;
     }
     return true;
@@ -99,7 +99,7 @@ export function IncidentHistoryPanel({
               Incident History Log
             </h1>
             <p className="mt-1 text-sm text-slate-600 max-w-2xl">
-              Debounced alerts saved automatically in this browser when risk reaches <span className="font-mono font-medium text-slate-900">MEDIUM</span> or higher, or when an emergency vehicle appears.
+              Debounced alerts saved automatically in this browser when analyzed video or webcam frames reach <span className="font-mono font-medium text-slate-900">MEDIUM</span> risk or higher, or detect an emergency vehicle.
             </p>
           </div>
 
@@ -172,19 +172,18 @@ export function IncidentHistoryPanel({
             No incidents logged yet
           </h2>
           <p className="mt-1.5 text-sm text-slate-600 max-w-md mx-auto">
-            Start the continuous traffic simulation to automatically capture debounced risk alerts and emergency vehicle priority events.
+            Upload a traffic video or road photo in the Video Analyzer to capture debounced risk alerts and emergency vehicle priority events.
           </p>
           <button
             type="button"
-            onClick={onJumpToSimulation}
+            onClick={onOpenAnalyzer}
             className="mt-4 px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors"
           >
-            Open Live Simulation
+            Open Video Analyzer
           </button>
         </section>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          {/* Filtered Table */}
           <section className="xl:col-span-8 bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="p-4 border-b border-slate-200 space-y-3">
               <div className="flex flex-wrap items-center gap-3">
@@ -194,7 +193,7 @@ export function IncidentHistoryPanel({
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search location, scenario, or alert..."
+                    placeholder="Search location, source, or alert..."
                     className="w-full pl-8 pr-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
                   />
                 </div>
@@ -277,8 +276,8 @@ export function IncidentHistoryPanel({
                           </td>
                           <td className="py-3 px-4">
                             <p className="font-medium text-slate-900">{item.locationName}</p>
-                            <p className="text-[11px] text-slate-500">
-                              {item.scenarioName} · {item.sourceMode}
+                            <p className="text-[11px] font-mono text-slate-500">
+                              {item.sourceMode}
                             </p>
                           </td>
                           <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
@@ -296,7 +295,6 @@ export function IncidentHistoryPanel({
             )}
           </section>
 
-          {/* Detail Inspector */}
           <section className="xl:col-span-4 bg-white border border-slate-200 rounded-xl p-5">
             {selectedIncident ? (
               <div className="space-y-4">
@@ -308,9 +306,6 @@ export function IncidentHistoryPanel({
                   <h2 className="mt-1 font-display text-base font-semibold text-slate-900">
                     {selectedIncident.locationName}
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-600">
-                    {selectedIncident.scenarioName}
-                  </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">

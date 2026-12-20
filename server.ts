@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import type { Request, Response } from 'express';
 import fs from 'fs';
@@ -11,6 +12,175 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = '0.0.0.0';
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+const SESSION_COOKIE_NAME = 'atg_session';
+const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
+const SESSION_SECRET =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
+    ? process.env.SESSION_SECRET
+    : crypto.randomBytes(32).toString('hex');
+
+const DATA_DIR = path.resolve(__dirname, 'data');
+const USERS_FILE = path.join(DATA_DIR, 'officers.json');
+
+interface StoredOfficer {
+  id: string;
+  name: string;
+  email: string;
+  badgeId: string;
+  station: string;
+  salt: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
+interface PublicOfficer {
+  id: string;
+  name: string;
+  email: string;
+  badgeId: string;
+  station: string;
+}
+
+function toPublicOfficer(u: StoredOfficer): PublicOfficer {
+  return {
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    badgeId: u.badgeId,
+    station: u.station,
+  };
+}
+
+function loadOfficers(): StoredOfficer[] {
+  try {
+    if (!fs.existsSync(USERS_FILE)) return [];
+    const raw = fs.readFileSync(USERS_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StoredOfficer[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOfficers(officers: StoredOfficer[]): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  fs.writeFileSync(USERS_FILE, JSON.stringify(officers, null, 2), 'utf-8');
+}
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 64).toString('hex');
+}
+
+function verifyPassword(password: string, salt: string, storedHex: string): boolean {
+  const computed = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(storedHex, 'hex');
+  if (computed.length !== expected.length) return false;
+  return crypto.timingSafeEqual(computed, expected);
+}
+
+function signSessionToken(officer: PublicOfficer): string {
+  const payload = {
+    sub: officer.id,
+    name: officer.name,
+    email: officer.email,
+    badgeId: officer.badgeId,
+    station: officer.station,
+    exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SEC,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySessionToken(token: string | undefined): PublicOfficer | null {
+  if (!token || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as {
+      sub?: string;
+      name?: string;
+      email?: string;
+      badgeId?: string;
+      station?: string;
+      exp?: number;
+    };
+    if (!payload.sub || !payload.email || !payload.exp) return null;
+    if (payload.exp < Math.floor(Date.now() / 1000)) return null;
+    return {
+      id: payload.sub,
+      name: payload.name ?? 'Traffic Officer',
+      email: payload.email,
+      badgeId: payload.badgeId ?? '',
+      station: payload.station ?? '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps =
+    req.secure || req.headers['x-forwarded-proto'] === 'https' || IS_PROD;
+  const flags = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${SESSION_MAX_AGE_SEC}`,
+    'HttpOnly',
+    isHttps ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (isHttps) flags.push('Secure');
+  res.setHeader('Set-Cookie', flags.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps =
+    req.secure || req.headers['x-forwarded-proto'] === 'https' || IS_PROD;
+  const flags = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+    isHttps ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (isHttps) flags.push('Secure');
+  res.setHeader('Set-Cookie', flags.join('; '));
+}
+
+function getAuthenticatedOfficer(req: Request): PublicOfficer | null {
+  const cookies = parseCookies(req.headers.cookie);
+  return verifySessionToken(cookies[SESSION_COOKIE_NAME]);
+}
 
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_LABELS = new Set([
@@ -23,8 +193,8 @@ const ALLOWED_LABELS = new Set([
   'ambulance',
   'fire_engine',
 ]);
-
-const MAX_BASE64_LENGTH = 5_500_000; // ~4 MB raw image limit
+const MAX_BASE64_LENGTH = 5_500_000;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -170,6 +340,7 @@ function sanitizeAnalysisPayload(raw: Record<string, unknown>) {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '6mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -179,7 +350,101 @@ async function startServer() {
     });
   });
 
+  // --- Authentication Routes ---
+  app.get('/api/auth/me', (req: Request, res: Response) => {
+    const user = getAuthenticatedOfficer(req);
+    res.json({ user });
+  });
+
+  app.post('/api/auth/register', (req: Request, res: Response) => {
+    const body = req.body as {
+      name?: unknown;
+      email?: unknown;
+      password?: unknown;
+      badgeId?: unknown;
+      station?: unknown;
+    };
+
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 120) : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const badgeId = typeof body.badgeId === 'string' ? body.badgeId.trim().slice(0, 40) : '';
+    const station = typeof body.station === 'string' ? body.station.trim().slice(0, 100) : '';
+
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Please enter your full name (at least 2 characters).' });
+      return;
+    }
+    if (!EMAIL_RE.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (password.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
+
+    const officers = loadOfficers();
+    if (officers.some((o) => o.email === email)) {
+      res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+      return;
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const newOfficer: StoredOfficer = {
+      id: crypto.randomUUID(),
+      name,
+      email,
+      badgeId: badgeId || `TP-${Math.floor(1000 + Math.random() * 9000)}`,
+      station: station || 'Traffic Control Unit',
+      salt,
+      passwordHash: hashPassword(password, salt),
+      createdAt: new Date().toISOString(),
+    };
+
+    officers.push(newOfficer);
+    saveOfficers(officers);
+
+    const publicOfficer = toPublicOfficer(newOfficer);
+    setSessionCookie(req, res, signSessionToken(publicOfficer));
+    res.status(201).json({ user: publicOfficer });
+  });
+
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const body = req.body as { email?: unknown; password?: unknown };
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!EMAIL_RE.test(email) || !password) {
+      res.status(400).json({ error: 'Enter both your email address and password.' });
+      return;
+    }
+
+    const officers = loadOfficers();
+    const match = officers.find((o) => o.email === email);
+    if (!match || !verifyPassword(password, match.salt, match.passwordHash)) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const publicOfficer = toPublicOfficer(match);
+    setSessionCookie(req, res, signSessionToken(publicOfficer));
+    res.json({ user: publicOfficer });
+  });
+
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  // --- Video / Webcam Frame Analysis Route (Protected) ---
   app.post('/api/analyze-frame', async (req: Request, res: Response) => {
+    const officer = getAuthenticatedOfficer(req);
+    if (!officer) {
+      res.status(401).json({ error: 'Please sign in to analyze traffic footage.' });
+      return;
+    }
+
     if (!process.env.GEMINI_API_KEY) {
       res.status(503).json({
         error:
@@ -214,7 +479,6 @@ async function startServer() {
       return;
     }
 
-    // Strip optional data URL prefix if client included it
     const base64Data = rawBase64.includes(',')
       ? rawBase64.slice(rawBase64.indexOf(',') + 1)
       : rawBase64;
@@ -292,10 +556,9 @@ async function startServer() {
     }
   });
 
-  const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(__dirname, 'dist');
 
-  if (!isProd) {
+  if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

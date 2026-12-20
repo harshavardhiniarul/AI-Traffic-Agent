@@ -35,7 +35,7 @@ export function TestRunnerPanel({
         <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
           <div>
             <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-              Module 1 Automated Test Suite
+              Automated System Test Suite
             </h1>
             <p className="mt-1 text-sm text-slate-600 max-w-2xl">
               Runs real assertions directly against the counting, density classification, risk scoring, frame debouncing, emergency priority, and explainability functions.

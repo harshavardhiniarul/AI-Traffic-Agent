@@ -1,4 +1,12 @@
-export type SourceMode = 'VIDEO' | 'WEBCAM' | 'SIMULATED';
+export interface OfficerUser {
+  id: string;
+  name: string;
+  email: string;
+  badgeId: string;
+  station: string;
+}
+
+export type SourceMode = 'VIDEO' | 'WEBCAM';
 
 export type DensityLevel = 'Low' | 'Moderate' | 'Heavy' | 'Severe';
 
@@ -21,7 +29,6 @@ export type ObjectClassKey =
 export interface ObjectClassMeta {
   key: ObjectClassKey;
   label: string;
-  cocoSupported: boolean;
   isEmergency: boolean;
   isVulnerableRoadUser: boolean;
   weight: number;
@@ -44,15 +51,10 @@ export interface MovementIndicators {
   relativeSpeedIndex: number;
   /** Number of consecutive frames a risk indicator has persisted (false-alarm debounce). */
   persistenceFrames: number;
-  /** Indicator that a vehicle is moving opposite to configured lane flow. */
   wrongWayDetected: boolean;
-  /** Indicator that vehicle spacing is below the safe relative threshold. */
   unsafeDistanceDetected: boolean;
-  /** Indicator of abrupt deceleration / stationary obstruction in an active lane. */
   suddenStopDetected: boolean;
-  /** Indicator of pedestrian path overlapping moving vehicle trajectories. */
   pedestrianCollisionRisk: boolean;
-  /** Indicator of close lateral conflict involving a motorcycle or bicycle. */
   twoWheelerConflictRisk: boolean;
 }
 
@@ -60,28 +62,21 @@ export interface CameraConfig {
   profileId: CameraProfileId;
   profileLabel: string;
   cameraCalibrated: boolean;
-  /** Expected max passenger-car-equivalent units in the configured ROI before saturation. */
   roiVehicleCapacity: number;
-  /** Average queue length (meters-equivalent or vehicle slots) representing severe queue buildup. */
   severeQueueLength: number;
-  /** ROI occupancy % thresholds for density classes. */
   densityThresholds: {
     moderate: number;
     heavy: number;
     severe: number;
   };
-  /** Relative weights used in density scoring (sum normalized inside engine). */
   densityWeights: {
     vehicleCount: number;
     roiOccupancy: number;
     queueLength: number;
     slowdownFactor: number;
   };
-  /** Relative speed index threshold above which an overspeed indicator triggers. */
   overspeedThreshold: number;
-  /** Minimum consecutive frames required before a movement risk indicator becomes active. */
   minPersistenceFrames: number;
-  /** Relative speed index below which an active lane is treated as stalled/slowed. */
   stalledFlowThreshold: number;
 }
 
@@ -91,11 +86,8 @@ export interface TrafficSnapshot {
   locationName: string;
   sourceMode: SourceMode;
   counts: VehicleCounts;
-  /** Percentage of defined road-region-of-interest polygon occupied by vehicles (0-100). */
   roiOccupancyPct: number;
-  /** Estimated vehicle queue length in vehicle-equivalent slots behind the stop line. */
   queueLength: number;
-  /** Whether an emergency vehicle path appears obstructed by surrounding congestion. */
   emergencyPathBlocked: boolean;
   movement: MovementIndicators;
 }
@@ -129,7 +121,6 @@ export interface DecisionResult {
   snapshotId: string;
   timestamp: string;
   sourceMode: SourceMode;
-  isSimulated: boolean;
   density: DensityBreakdown;
   riskLevel: RiskLevel;
   riskScore: number;
@@ -143,15 +134,6 @@ export interface DecisionResult {
   humanAuthorityNote: string;
 }
 
-export interface ScenarioPreset {
-  id: string;
-  name: string;
-  themeTag: string;
-  description: string;
-  defaultProfileId: CameraProfileId;
-  snapshot: Omit<TrafficSnapshot, 'id' | 'timestamp'>;
-}
-
 export interface TestCaseResult {
   id: string;
   group: string;
@@ -162,41 +144,6 @@ export interface TestCaseResult {
   durationMs: number;
 }
 
-export type SimulationScenarioId =
-  | 'ambulance_corridor'
-  | 'fire_engine_rush'
-  | 'rural_highway_surge'
-  | 'crosswalk_peak'
-  | 'normal_cycle';
-
-export interface SimulationScenarioMeta {
-  id: SimulationScenarioId;
-  name: string;
-  themeTag: string;
-  description: string;
-  locationName: string;
-  profileId: CameraProfileId;
-  cycleLengthTicks: number;
-}
-
-export interface SimulationOverrides {
-  injectAmbulance: boolean;
-  injectFireEngine: boolean;
-  congestionSurge: boolean;
-}
-
-export interface SimulationTickPoint {
-  tick: number;
-  timeLabel: string;
-  densityScore: number;
-  riskScore: number;
-  totalVehicles: number;
-  roiOccupancyPct: number;
-  densityLevel: DensityLevel;
-  riskLevel: RiskLevel;
-  isEmergencyPriority: boolean;
-}
-
 export type IncidentStatus = 'Open' | 'Acknowledged' | 'Resolved';
 
 export interface IncidentRecord {
@@ -205,8 +152,6 @@ export interface IncidentRecord {
   timeLabel: string;
   locationName: string;
   sourceMode: SourceMode;
-  isSimulated: boolean;
-  scenarioName: string;
   riskLevel: RiskLevel;
   riskScore: number;
   densityLevel: DensityLevel;
@@ -238,8 +183,8 @@ export interface JunctionDefinition {
 }
 
 export interface LiveJunctionState extends JunctionDefinition {
-  isActiveSimulatedNode: boolean;
-  decision: DecisionResult;
+  hasAnalysis: boolean;
+  decision: DecisionResult | null;
   clearanceStatus: CorridorClearanceStatus;
 }
 
@@ -278,11 +223,32 @@ export interface FrameAnalysisResponse {
     twoWheelerConflictRisk: boolean;
   };
   sceneSummary: string;
-  sourceMode: 'VIDEO' | 'WEBCAM';
+  sourceMode: SourceMode;
   locationName: string;
   analyzedAt: string;
   processingMs: number;
 }
 
+export type PriorityTier = 'P1' | 'P2' | 'P3' | 'P4';
 
+export interface VehiclePriorityItem {
+  id: string;
+  rank: number;
+  objectClass: ObjectClassKey;
+  label: string;
+  count: number;
+  tier: PriorityTier;
+  tierLabel: string;
+  priorityScore: number;
+  preferredAction: string;
+  whyPrioritized: string;
+  tradeoffExplanation: string;
+}
 
+export interface PriorityDecisionPlan {
+  leadItem: VehiclePriorityItem | null;
+  queue: VehiclePriorityItem[];
+  primaryDirective: string;
+  overallRationale: string;
+  officerChecklist: string[];
+}
